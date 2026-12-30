@@ -235,6 +235,38 @@ func CompositeInterrupt(ctx context.Context, info any, state any, errs ...error)
 
 详细设计参见：[Eino human-in-the-loop 框架：技术架构指南](/zh/docs/eino/core_modules/eino_adk/agent_hitl)
 
+### 一次收集多个独立分支的审批请求
+
+> [Eino PR #1584](https://github.com/cloudwego/eino/pull/1584) 提议新增 `compose.WithLocalInterrupts()`，该选项仍在评审中。
+
+审批 A 可以立即发起，另一条分支要先准备材料才能发起审批 B。默认情况下，A 暂停后，工作流可能在执行 B 之前就停止调度。要在一次调用中收集两个审批请求，可以在编译工作流时启用局部中断，并为本次运行指定唯一的检查点 ID。下例中的 `wf` 接受字符串输入，`store` 实现了 `compose.CheckPointStore` 接口。
+
+```go
+r, err := wf.Compile(ctx,
+    compose.WithCheckPointStore(store),
+    compose.WithLocalInterrupts(),
+)
+if err != nil {
+    return err
+}
+
+cp := compose.WithCheckPointID("job")
+_, err = r.Invoke(ctx, "input", cp)
+info, ok := compose.ExtractInterruptInfo(err)
+if !ok {
+    return err
+}
+for _, approval := range info.InterruptContexts {
+    fmt.Println(approval.ID, approval.Info)
+}
+```
+
+A 等待审批时，另一条分支可以继续准备材料并发起审批 B。依赖两项审批结果的节点仍会等待。没有任务可以继续执行时，`Invoke` 保存一个检查点。此时可以从 `info.InterruptContexts` 中读取两个审批请求和各自的中断 ID。
+
+调用 `r.Invoke(compose.ResumeWithData(ctx, idA, replyA), "", cp)` 只恢复 A 时，B 也可能再次执行。各审批节点应通过 `compose.StatefulInterrupt` 保存输入，重新执行时用 `compose.GetInterruptState` 取回输入，并用 `compose.GetResumeContext` 判断自己是否被选中。未被选中的 B 必须再次请求中断，才能继续等待。之后恢复 B 时，请使用 B 最新的中断 ID 和原来的检查点 ID。
+
+此选项仅适用于 `Workflow` 或使用 `compose.WithNodeTriggerMode(compose.AllPredecessor)` 编译的图，调用方式限于 `Invoke`。嵌套图需要分别启用。图级别的 `Stream`、`Collect` 和 `Transform` 不支持此模式。静态断点和 `compose.WithGraphInterrupt` 仍会停止后续调度。
+
 ## 外部主动 Interrupt
 
 有时，我们希望能在 Graph 外部主动触发中断，保存现场，之后择机恢复。这些场景可能包括实例优雅退出等。这时，可以通过调用 `WithGraphInterrupt` 获取一个 ctx 和一个 interrupt function。其中 ctx 用于传递给 `graph.Invoke()` 等运行方法，interrupt function 用于在用户希望主动中断时调用：
