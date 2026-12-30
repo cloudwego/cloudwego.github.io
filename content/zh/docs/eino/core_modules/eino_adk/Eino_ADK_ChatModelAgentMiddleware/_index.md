@@ -270,7 +270,29 @@ func (m *MyMiddleware) AfterModelRewriteState(ctx context.Context, state *adk.Ch
 func SendEvent(ctx context.Context, event *AgentEvent) error
 ```
 
-仅能在 `ChatModelAgentMiddleware` 回调内调用。
+调用 `SendEvent` 时，请传入中间件或回调收到的上下文。如果上下文缺少对应 `ChatModelAgent` 的执行信息，`SendEvent` 会返回错误。运行结束后，请勿复用该上下文。
+
+### 命中缓存后直接返回答案
+
+> 本节介绍 [Eino PR #1582](https://github.com/cloudwego/eino/pull/1582) 提议的退出行为，目前仍在评审中。
+
+如果 `BeforeAgent` 或 Agent 回调命中缓存，可以把收到的上下文和缓存的答案传给 `finish(ctx, answer)`，省去下一次模型调用。`SendEvent` 不会分配消息 ID，所以示例先调用 `adk.EnsureMessageID`。
+
+```go
+func finish(ctx context.Context, answer string) error {
+    msg := schema.AssistantMessage(answer, nil)
+    adk.EnsureMessageID(msg)
+    event := adk.EventFromMessage(msg, nil, schema.Assistant, "")
+    event.Action = adk.NewExitAction()
+    return adk.SendEvent(ctx, event)
+}
+```
+
+Agent 接受的第一个 `Exit` 事件就是本次运行的最终输出。Agent 会跳过后续的模型调用、重试和新一批工具调用。已经开始的任务可以继续执行，出错时调用方仍会收到错误。成功结束时，Agent 仍会执行 `AfterAgent`，会话中的 `OutputKey` 保持不变。
+
+手动退出本身不会创建检查点。如果同一批次中的其他工具请求暂停，退出优先。若已有待处理的取消请求，Agent 仍可保留中断的工具批次。要在之后恢复该批次，请配置 `RunnerConfig.CheckPointStore`，并在启动运行时传入 `adk.WithCheckPointID`。
+
+使用 `*schema.AgenticMessage` 时，请改用 `adk.EventFromAgenticMessage` 和 `adk.TypedSendEvent`。
 
 ---
 
