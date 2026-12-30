@@ -235,6 +235,38 @@ func CompositeInterrupt(ctx context.Context, info any, state any, errs ...error)
 
 For detailed design, see: [Eino human-in-the-loop Framework: Technical Architecture Guide](/docs/eino/core_modules/eino_adk/agent_hitl)
 
+### Collect approval requests from independent branches
+
+> [Eino PR #1584](https://github.com/cloudwego/eino/pull/1584) proposes `compose.WithLocalInterrupts()`. The option is still under review.
+
+Approval A can start immediately. A separate branch must prepare a document before requesting approval B. By default, when A pauses, the workflow may stop scheduling before B runs. To collect both requests in one call, enable local interrupts when compiling the workflow and pass a unique checkpoint ID for this run. Here, `wf` accepts a string and `store` implements `compose.CheckPointStore`.
+
+```go
+r, err := wf.Compile(ctx,
+    compose.WithCheckPointStore(store),
+    compose.WithLocalInterrupts(),
+)
+if err != nil {
+    return err
+}
+
+cp := compose.WithCheckPointID("job")
+_, err = r.Invoke(ctx, "input", cp)
+info, ok := compose.ExtractInterruptInfo(err)
+if !ok {
+    return err
+}
+for _, approval := range info.InterruptContexts {
+    fmt.Println(approval.ID, approval.Info)
+}
+```
+
+While A waits, the other branch can finish preparing the document and reach B. A node that depends on both approvals still waits. Once no more work can proceed, `Invoke` saves one checkpoint. Read both approval requests and their interrupt IDs from `info.InterruptContexts`.
+
+To resume only A, call `r.Invoke(compose.ResumeWithData(ctx, idA, replyA), "", cp)`. B may run again. Each approval node should save its input with `compose.StatefulInterrupt`, recover it with `compose.GetInterruptState` and check `compose.GetResumeContext`. If B was not selected, it must interrupt again to keep waiting. Resume B with its latest interrupt ID and the same checkpoint ID.
+
+This option supports `Invoke` on a `Workflow` or a graph compiled with `compose.WithNodeTriggerMode(compose.AllPredecessor)`. Enable it separately for each nested graph. Graph-level `Stream`, `Collect` and `Transform` are unsupported. Static breakpoints and `compose.WithGraphInterrupt` still stop further scheduling.
+
 ## External Proactive Interrupt
 
 Sometimes, we want to proactively trigger an interrupt from outside the Graph, save the scene, and resume later. These scenarios may include graceful instance shutdown, etc. In this case, you can call `WithGraphInterrupt` to get a ctx and an interrupt function. The ctx is passed to running methods like `graph.Invoke()`, and the interrupt function is called when the user wants to proactively interrupt:
