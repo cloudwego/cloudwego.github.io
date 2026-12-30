@@ -270,7 +270,29 @@ Send custom `AgentEvent` to the event stream during agent execution, which calle
 func SendEvent(ctx context.Context, event *AgentEvent) error
 ```
 
-Can only be called within `ChatModelAgentMiddleware` callbacks.
+Use the context your middleware or callback receives. `SendEvent` returns an error if the context lacks execution state for the corresponding `ChatModelAgent`. Do not reuse the context after the run ends.
+
+### Return a cached answer without another model call
+
+> This section describes the proposed behavior in [Eino PR #1582](https://github.com/cloudwego/eino/pull/1582), which is still under review.
+
+If `BeforeAgent` or an agent callback finds a cached answer, call `finish(ctx, answer)` with the context from that hook. The helper assigns a message ID because `SendEvent` does not assign one.
+
+```go
+func finish(ctx context.Context, answer string) error {
+    msg := schema.AssistantMessage(answer, nil)
+    adk.EnsureMessageID(msg)
+    event := adk.EventFromMessage(msg, nil, schema.Assistant, "")
+    event.Action = adk.NewExitAction()
+    return adk.SendEvent(ctx, event)
+}
+```
+
+The first `Exit` event the agent accepts supplies the final output for this run. The agent skips subsequent model calls, retries and tool batches. Work already in progress can finish, and errors still reach the caller. On success, `AfterAgent` runs and the session's `OutputKey` stays unchanged.
+
+A manual exit does not create a checkpoint. If another tool in the same batch requests a pause, the exit takes precedence. A pending cancellation can still preserve the interrupted batch. To resume that batch later, configure `RunnerConfig.CheckPointStore` and pass `adk.WithCheckPointID` when starting the run.
+
+For `*schema.AgenticMessage`, use `adk.EventFromAgenticMessage` and `adk.TypedSendEvent`.
 
 ---
 
