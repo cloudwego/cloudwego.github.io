@@ -475,3 +475,27 @@ When `NodeTriggerMode == AllPredecessor`, graph executes with dag engine, corres
 > In Eino v0.4.0 and later versions, setting NodeTriggerMode = AllPredecessor will enable EagerExecution by default.
 
 In summary, pregel mode is flexible and powerful but has additional cognitive burden, dag mode is clear and simple but limited in scenarios. In the Eino framework, Chain is pregel mode, Workflow is dag mode, Graph supports both, allowing users to choose from pregel and dag.
+
+#### Wait for both inputs at one node
+
+[Proposed API for #873](https://github.com/cloudwego/eino/issues/873). This option is under review.
+
+Suppose a graph builds a prompt from two paths, `profile → prompt` and `search → rank → prompt`. Both start at `START`. The profile is ready one step before the ranked results. Under `AnyPredecessor`, `prompt` can run with only the profile. To wait for both inputs without adding a step to the shorter path, select `prompt` when compiling the graph.
+
+The example assumes that `profile` and `rank` use `compose.WithOutputKey("profile")` and `compose.WithOutputKey("results")`, respectively. The `prompt` node reads a `map[string]any` and returns a string.
+
+```go
+func buildPrompt(ctx context.Context, g *compose.Graph[string, string], query string) (string, error) {
+    r, err := g.Compile(ctx, compose.WithAllPredecessorNodes("prompt"))
+    if err != nil {
+        return "", err
+    }
+    return r.Invoke(ctx, query)
+}
+```
+
+If a branch skips the search path, `prompt` receives just the profile. If both paths are skipped, `prompt` is skipped too. Other nodes keep the graph's trigger mode. In a loop, check that every predecessor can produce a value or a skip before the selected node needs to run. Apply this option to a `Graph` only.
+
+For streaming graphs, each path must be able to make progress while the join is waiting. For example, a single writer can block if it alternates sends on two unbuffered streams and one path needs to read its entire input before the join starts. Use independent producers for those paths.
+
+An ordinary node on the way to a selected join runs once per step. If it would combine two different iterations in one step or split a repeatable input across steps, the graph returns an error. Select that node as well if its inputs belong to the same iteration.
