@@ -475,3 +475,27 @@ Eino 支持各种维度的 Call Option 分配方式：
 > 在 Eino v0.4.0 版本及之后的版本中，设置 NodeTriggerMode = AllPredecessor 后会默认开启 EagerExecution。
 
 总结起来，pregel 模式灵活强大但有额外的心智负担，dag 模式清晰简单但场景受限。在 Eino 框架中，Chain 是 pregel 模式，Workflow 是 dag 模式，Graph 则都支持，可由用户从 pregel 和 dag 中选择。
+
+#### 只让一个节点等待两路输入
+
+[工单 #873 的提议](https://github.com/cloudwego/eino/issues/873)仍在评审中。
+
+假设提示词由两条路径共同生成，分别是 `profile → prompt` 和 `search → rank → prompt`。两条路径都从 `START` 出发，用户资料比排序结果早一步到达。使用 `AnyPredecessor` 时，`prompt` 可能只拿到用户资料就开始执行。编译时指定 `prompt` 等待两路输入，就能省去短路径上的占位节点。
+
+下例假设 `profile` 和 `rank` 分别用 `compose.WithOutputKey("profile")` 和 `compose.WithOutputKey("results")` 设置输出键。`prompt` 接收 `map[string]any`，返回字符串。
+
+```go
+func buildPrompt(ctx context.Context, g *compose.Graph[string, string], query string) (string, error) {
+    r, err := g.Compile(ctx, compose.WithAllPredecessorNodes("prompt"))
+    if err != nil {
+        return "", err
+    }
+    return r.Invoke(ctx, query)
+}
+```
+
+如果分支跳过检索路径，`prompt` 只收到用户资料。两路都跳过时，`prompt` 也会跳过。其他节点沿用图的触发模式。在环路中，应确保每个前驱都能在目标节点执行前提供输入或发出跳过信号。该选项仅适用于 `Graph`。
+
+流式运行时，各条路径在合流节点等待期间需要能独立推进。例如，同一个写入者交替发送两路无缓冲流，其中一路又要在合流前读完所有输入，就可能一直等不到另一条路径开始读取。此时应让两路分别写入。
+
+合流前的普通节点每步至多运行一次。如果它在同一步收到不同轮次的输入，或把可能重复到达的同一批输入拆到多步，图会返回错误。若这些输入需要按轮次对齐，可以把这个普通节点也加入等待名单。
