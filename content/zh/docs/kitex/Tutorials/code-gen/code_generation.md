@@ -155,6 +155,18 @@ option go_package = "hello.world"; // or hello/world
 
 使用该选项时，kitex 会生成构建一个服务的脚手架代码，参数 `service_name` 给出启动时服务自身的名字，通常其值取决于使用 Kitex 框架时搭配的服务注册和服务发现功能。
 
+#### `-no-service`
+
+对于 Thrift 和 Protobuf IDL，`-no-service` 会跳过 Kitex 服务子包的生成。Kitex 仍会生成 IDL 数据模型、编解码代码以及模型文件中的接口。
+
+```shell
+kitex -module xxx -no-service example.thrift
+```
+
+以上文的 `example.thrift` 为例，该命令会跳过 `kitex_gen/test/myservice/` 下的 `client.go`、`server.go` 等文件。该目录中已有的文件不会被删除。
+
+`-no-service` 不能与 `-service`、`-invoker`、`-combine-service`、`-template-dir` 或 `-use` 一起使用。
+
 #### `-module module_name`
 
 该参数用于指定生成代码所属的 Go 模块，会影响生成代码里的 import path。

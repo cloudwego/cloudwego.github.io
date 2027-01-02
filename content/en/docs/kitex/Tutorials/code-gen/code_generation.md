@@ -160,6 +160,18 @@ The option description here may be outdated. Run `kitex -h` or `kitex --help` to
 
 When this option is specified, kitex will generate a scaffold to build a server. Parameter `service_name` gives the name of the server itself when launched. Its value is usually up to the service registry and service disccovery components when using the Kitex framework.
 
+#### `-no-service`
+
+For Thrift and Protobuf IDLs, `-no-service` skips generation of Kitex service subpackages. Kitex still generates the data models, encoding and decoding code, and any interfaces in the model files.
+
+```shell
+kitex -module xxx -no-service example.thrift
+```
+
+For the `example.thrift` file above, this command skips `client.go`, `server.go`, and the other files under `kitex_gen/test/myservice/`. It does not delete existing files in that directory.
+
+You cannot use `-no-service` with `-service`, `-invoker`, `-combine-service`, `-template-dir`, or `-use`.
+
 #### `-module module_name`
 
 This option is used to specify the Go module the generated codes belongs to. It affects import paths.
